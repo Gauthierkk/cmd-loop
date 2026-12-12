@@ -15,16 +15,19 @@ jobs:
       - name: Get release info
         id: release
         run: |
-          if [ "${{ github.event_name }}" = "release" ]; then
-            TAG="${{ github.event.release.tag_name }}"
+          if [ "$GITHUB_EVENT_NAME" = "release" ]; then
+            TAG="$RELEASE_TAG"
           else
-            TAG=$(gh release view --repo ${{ github.repository }} --json tagName -q .tagName)
+            TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)
           fi
           VERSION="${TAG#v}"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
         env:
           GH_TOKEN: ${{ github.token }}
+          # Passed through env, not pasted into the script: a tag name is
+          # free text and must not be run as shell code.
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
 
       - name: Checkout release tag
         uses: actions/checkout@v4
@@ -48,18 +51,22 @@ jobs:
       - name: Package and upload release asset
         id: asset
         run: |
-          ASSET="cmdloop-${{ steps.release.outputs.version }}-macos-universal.tar.gz"
+          ASSET="cmdloop-$VERSION-macos-universal.tar.gz"
           tar -czf "$ASSET" cmdloop com.cmdloop.plist LICENSE
-          gh release upload "${{ steps.release.outputs.tag }}" "$ASSET" --clobber --repo ${{ github.repository }}
+          gh release upload "$TAG" "$ASSET" --clobber --repo "$GITHUB_REPOSITORY"
           SHA=$(shasum -a 256 "$ASSET" | awk '{print $1}')
           echo "sha256=$SHA" >> "$GITHUB_OUTPUT"
-          echo "url=https://github.com/${{ github.repository }}/releases/download/${{ steps.release.outputs.tag }}/$ASSET" >> "$GITHUB_OUTPUT"
+          echo "url=https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$ASSET" >> "$GITHUB_OUTPUT"
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+          VERSION: ${{ steps.release.outputs.version }}
 
       - name: Clone homebrew tap
         run: |
-          git clone https://x-access-token:${{ secrets.HOMEBREW_TAP_TOKEN }}@github.com/Gauthierkk/homebrew-tap.git
+          git clone "https://x-access-token:$TAP_TOKEN@github.com/Gauthierkk/homebrew-tap.git"
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
 
       # The formula installs the prebuilt universal binary — no Swift
       # toolchain or compile on the user's machine. Regenerated wholesale each
@@ -70,8 +77,8 @@ jobs:
           class Cmdloop < Formula
             desc "Minimal macOS menu bar app for managing cron jobs"
             homepage "https://github.com/Gauthierkk/cmd-loop"
-            url "${{ steps.asset.outputs.url }}"
-            sha256 "${{ steps.asset.outputs.sha256 }}"
+            url "$ASSET_URL"
+            sha256 "$ASSET_SHA256"
             license "MIT"
 
             depends_on :macos
@@ -97,14 +104,20 @@ jobs:
             end
           end
           EOF
+        env:
+          ASSET_URL: ${{ steps.asset.outputs.url }}
+          ASSET_SHA256: ${{ steps.asset.outputs.sha256 }}
 
       - name: Commit and push
         run: |
           cd homebrew-tap
-          git remote set-url origin https://x-access-token:${{ secrets.HOMEBREW_TAP_TOKEN }}@github.com/Gauthierkk/homebrew-tap.git
+          git remote set-url origin "https://x-access-token:$TAP_TOKEN@github.com/Gauthierkk/homebrew-tap.git"
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add Formula/cmdloop.rb
           git diff --cached --quiet && echo "No changes" && exit 0
-          git commit -m "Update cmdloop to ${{ steps.release.outputs.version }} (prebuilt binary)"
+          git commit -m "Update cmdloop to $VERSION (prebuilt binary)"
           git push
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          VERSION: ${{ steps.release.outputs.version }}
