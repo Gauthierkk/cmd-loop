@@ -23,9 +23,10 @@ class CrontabManager {
     /// Reads crontab and returns all entries as CronJob objects.
     /// cmdloop-managed entries get their name from config. External entries get "cronjob".
     func loadAllJobs() -> [CronJob] {
-        let lines = readCrontab()
+        let lines = readCrontab() ?? []
         let configJobs = ConfigManager.shared.load()
-        let configMap = Dictionary(uniqueKeysWithValues: configJobs.map { ($0.id, $0) })
+        // A hand-edited config with a duplicate id must not crash the app.
+        let configMap = Dictionary(configJobs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
         var jobs: [CronJob] = []
         var i = 0
@@ -85,8 +86,9 @@ class CrontabManager {
     }
 
     func sync(_ jobs: [CronJob]) {
-        // Read existing crontab, preserve non-cmdloop entries
-        var lines = readCrontab()
+        // Read existing crontab, preserve non-cmdloop entries. If the read
+        // failed, do not write: that would erase the user's other entries.
+        guard var lines = readCrontab() else { return }
         lines = filterOutCmdloopEntries(lines)
 
         // Add enabled cron-backed jobs (launchd jobs are handled by LaunchDManager)
@@ -102,7 +104,7 @@ class CrontabManager {
     /// back to a normal cron entry). No `# cmdloop:` marker and no log-redirection
     /// wrapper, so cmdloop treats it as external and stops recording its runs.
     func addExternalEntry(cron: String, command: String) {
-        var lines = readCrontab()
+        guard var lines = readCrontab() else { return }
         while lines.last?.isEmpty == true { lines.removeLast() }
         lines.append("\(cron) \(command)")
         writeCrontab(lines)
@@ -111,27 +113,32 @@ class CrontabManager {
     /// Removes a single external (non-cmdloop) entry from the crontab, leaving all
     /// cmdloop-managed entries and other external lines intact.
     func removeExternalEntry(cron: String, command: String) {
-        writeCrontab(rewritingFirstExternalEntry(matching: cron, command: command, replacement: nil))
+        guard let lines = rewritingFirstExternalEntry(matching: cron, command: command, replacement: nil)
+        else { return }
+        writeCrontab(lines)
     }
 
     /// Replaces a single external (non-cmdloop) entry's schedule and/or command in
     /// place, preserving its position and all other entries.
     func updateExternalEntry(oldCron: String, oldCommand: String, newCron: String, newCommand: String) {
-        writeCrontab(rewritingFirstExternalEntry(
+        guard let lines = rewritingFirstExternalEntry(
             matching: oldCron, command: oldCommand, replacement: "\(newCron) \(newCommand)"
-        ))
+        ) else { return }
+        writeCrontab(lines)
     }
 
     /// Reads the crontab and rewrites the first external entry matching the given
     /// cron + command: `replacement` nil drops the line, otherwise replaces it in
-    /// place. cmdloop marker+entry pairs are never candidates.
+    /// place. cmdloop marker+entry pairs are never candidates. Nil when the
+    /// crontab could not be read.
     private func rewritingFirstExternalEntry(
         matching cron: String, command: String, replacement: String?
-    ) -> [String] {
+    ) -> [String]? {
+        guard let lines = readCrontab() else { return nil }
         var result: [String] = []
         var skipNext = false
         var done = false
-        for line in readCrontab() {
+        for line in lines {
             if line.hasPrefix(marker) {
                 skipNext = true
                 result.append(line)
@@ -231,17 +238,38 @@ class CrontabManager {
         return "/bin/zsh -l -c '\(escaped)' \(RunLogStore.shared.cronRedirection(for: job))"
     }
 
-    private func readCrontab() -> [String] {
+    /// The crontab's lines, or nil when it could not be read. Callers that
+    /// rewrite the crontab must stop on nil: a failed read looks like an empty
+    /// crontab, and writing that back would erase the user's entries.
+    private func readCrontab() -> [String]? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/crontab")
         process.arguments = ["-l"]
         let pipe = Pipe()
+        let errPipe = Pipe()
         process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        try? process.run()
-        process.waitUntilExit()
+        process.standardError = errPipe
+        do { try process.run() } catch { return nil }
+        // Drain stdout before waiting, so a large crontab cannot fill the pipe
+        // buffer and block crontab forever.
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        let output = String(data: data, encoding: .utf8) ?? ""
+        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return Self.crontabLines(
+            status: process.terminationStatus,
+            output: String(data: data, encoding: .utf8),
+            errorOutput: String(data: errData, encoding: .utf8) ?? ""
+        )
+    }
+
+    /// Interprets the result of `crontab -l`. A user with no crontab yet is a
+    /// normal empty result (crontab exits non-zero with "no crontab for <user>");
+    /// any other failure, or output that is not UTF-8, is nil.
+    static func crontabLines(status: Int32, output: String?, errorOutput: String) -> [String]? {
+        guard status == 0 else {
+            return errorOutput.contains("no crontab for") ? [] : nil
+        }
+        guard let output else { return nil }
         if output.isEmpty { return [] }
         return output.components(separatedBy: "\n")
     }
@@ -276,7 +304,8 @@ class CrontabManager {
         process.standardInput = pipe
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
-        try? process.run()
+        // Writing to the pipe of a process that did not start would crash the app.
+        do { try process.run() } catch { return }
         pipe.fileHandleForWriting.write(content.data(using: .utf8)!)
         pipe.fileHandleForWriting.closeFile()
         process.waitUntilExit()
