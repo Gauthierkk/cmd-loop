@@ -37,6 +37,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // off the main thread so launch stays instant. An auto-adopt scrape (if
         // enabled) runs after the sync, in the same block, to avoid racing it.
         DispatchQueue.global(qos: .utility).async {
+            ConfigManager.shared.restrictDirectoryAccess()
             let jobs = ConfigManager.shared.load()
             RunLogStore.shared.migrateLegacyLogs(for: jobs)
             SchedulerManager.shared.syncManaged(jobs)

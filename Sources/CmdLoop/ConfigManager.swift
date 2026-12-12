@@ -64,6 +64,14 @@ class ConfigManager {
             .appendingPathComponent(".config/cmd-loop/config.json")
     }
 
+    /// Job commands and run logs can hold secrets. Keep the config folder
+    /// readable by its owner only (new folders get 0755 by default).
+    func restrictDirectoryAccess() {
+        let dir = configURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+    }
+
     func load() -> [CronJob] {
         guard let data = try? Data(contentsOf: configURL) else { return [] }
         let decoder = JSONDecoder()
