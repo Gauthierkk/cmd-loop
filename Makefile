@@ -12,7 +12,9 @@ DOMAIN       := gui/$(shell id -u)
 # adoptable "external" launchd agent (used by `make test-agent`).
 TEST_LABEL   := com.example.cmdloop-test
 TEST_PLIST   := $(AGENTS_DIR)/$(TEST_LABEL).plist
-TEST_OUT     := /tmp/cmdloop-test.log
+# Per-user temp folder, not shared /tmp: a fixed name in /tmp lets another
+# local user plant a symlink there.
+TEST_OUT     := $(or $(TMPDIR),/tmp/)cmdloop-test.log
 
 .DEFAULT_GOAL := help
 
