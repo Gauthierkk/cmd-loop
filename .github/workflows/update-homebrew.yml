@@ -91,7 +91,7 @@ jobs:
             def caveats
               <<~CAVEATS
                 To start cmdloop automatically on login:
-                  cp #{opt_prefix}/com.cmdloop.plist ~/Library/LaunchAgents/
+                  sed "s|/usr/local/bin/cmdloop|#{opt_bin}/cmdloop|" #{opt_prefix}/com.cmdloop.plist > ~/Library/LaunchAgents/com.cmdloop.plist
                   launchctl load ~/Library/LaunchAgents/com.cmdloop.plist
 
                 Or just run it manually:

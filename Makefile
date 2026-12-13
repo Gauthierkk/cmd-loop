@@ -52,13 +52,10 @@ clean: ## Remove build artifacts
 # ----------------------------------------------------------------------------
 
 .PHONY: test
-test: ## Run XCTest (needs full Xcode); falls back to build with Command Line Tools
-	@if xcode-select -p 2>/dev/null | grep -q "Xcode.app"; then \
-		swift test; \
-	else \
-		echo "==> No full Xcode found (XCTest unavailable). Running 'swift build' instead."; \
-		swift build; \
-	fi
+# The Command Line Tools ship the Swift Testing macros outside the default plugin path. Xcode needs no flag.
+TESTING_PLUGINS := $(shell xcode-select -p 2>/dev/null)/usr/lib/swift/host/plugins/testing
+test: ## Run the tests (Swift Testing; works with Xcode or the Command Line Tools)
+	swift test $(if $(wildcard $(TESTING_PLUGINS)),-Xswiftc -plugin-path -Xswiftc $(TESTING_PLUGINS))
 
 .PHONY: check
 check: build ## Alias for build — the local verification gate

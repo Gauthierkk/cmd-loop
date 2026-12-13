@@ -1,12 +1,13 @@
-import XCTest
+import Foundation
+import Testing
 @testable import cmdloop
 
-final class LaunchDManagerTests: XCTestCase {
+struct LaunchDManagerTests {
     private let manager = LaunchDManager.shared
 
     // MARK: - Managed plist generation
 
-    func testManagedPlistContainsLabelProgramAndSchedule() {
+    @Test func testManagedPlistContainsLabelProgramAndSchedule() {
         let job = CronJob(
             id: UUID(uuidString: "11111111-1111-1111-1111-111111111111")!,
             name: "Nightly sync",
@@ -17,32 +18,32 @@ final class LaunchDManagerTests: XCTestCase {
 
         let plist = manager.plistContent(for: job)
 
-        XCTAssertTrue(plist.contains("<key>Label</key>"))
-        XCTAssertTrue(plist.contains("com.cmdloop.11111111-1111-1111-1111-111111111111"))
-        XCTAssertTrue(plist.contains("/bin/zsh"))
-        XCTAssertTrue(plist.contains("<string>-l</string>"))
-        XCTAssertTrue(plist.contains("<string>-c</string>"))
-        XCTAssertTrue(plist.contains("echo hello"))
-        XCTAssertTrue(plist.contains("<key>StartCalendarInterval</key>"))
+        #expect(plist.contains("<key>Label</key>"))
+        #expect(plist.contains("com.cmdloop.11111111-1111-1111-1111-111111111111"))
+        #expect(plist.contains("/bin/zsh"))
+        #expect(plist.contains("<string>-l</string>"))
+        #expect(plist.contains("<string>-c</string>"))
+        #expect(plist.contains("echo hello"))
+        #expect(plist.contains("<key>StartCalendarInterval</key>"))
         // Per-run redirection gives each launchd fire its own log file.
-        XCTAssertTrue(plist.contains("run-$(date"))
+        #expect(plist.contains("run-$(date"))
     }
 
     // We deliberately don't use RunAtLoad (a scheduled job shouldn't fire on every
     // load) or StandardOutPath (per-run logging is handled by the wrapped command).
-    func testManagedPlistOmitsRunAtLoadAndStandardOutPath() {
+    @Test func testManagedPlistOmitsRunAtLoadAndStandardOutPath() {
         let job = CronJob(name: "j", command: "echo hi", schedule: .interval(300), backend: .launchd)
         let plist = manager.plistContent(for: job)
-        XCTAssertFalse(plist.contains("RunAtLoad"))
-        XCTAssertFalse(plist.contains("StandardOutPath"))
-        XCTAssertFalse(plist.contains("StandardErrorPath"))
+        #expect(!(plist.contains("RunAtLoad")))
+        #expect(!(plist.contains("StandardOutPath")))
+        #expect(!(plist.contains("StandardErrorPath")))
     }
 
     // MARK: - Adoption: extra-key preservation
 
     /// Round-trips an external plist's extra keys through `extractExtrasData` (what
     /// adoption stores on the job) → `plistDictionary` (what a sync writes).
-    func testExtractedExtrasSurviveIntoManagedPlist() {
+    @Test func testExtractedExtrasSurviveIntoManagedPlist() {
         let external: [String: Any] = [
             "Label": "com.example.old",
             "ProgramArguments": ["/old/path"],
@@ -52,7 +53,7 @@ final class LaunchDManagerTests: XCTestCase {
             "Nice": 5,
         ]
         let extras = manager.extractExtrasData(fromPlist: external)
-        XCTAssertNotNil(extras, "agent carries extra keys, so data should not be nil")
+        #expect(extras != nil, "agent carries extra keys, so data should not be nil")
 
         let job = CronJob(
             id: UUID(uuidString: "22222222-2222-2222-2222-222222222222")!,
@@ -63,27 +64,27 @@ final class LaunchDManagerTests: XCTestCase {
 
         // cmdloop's three owned keys are rewritten (owned keys from the source are
         // not carried through)...
-        XCTAssertEqual(dict["Label"] as? String, "com.cmdloop.22222222-2222-2222-2222-222222222222")
-        XCTAssertEqual(dict["StartInterval"] as? Int, 600)
+        #expect(dict["Label"] as? String == "com.cmdloop.22222222-2222-2222-2222-222222222222")
+        #expect(dict["StartInterval"] as? Int == 600)
         let args = dict["ProgramArguments"] as? [String]
-        XCTAssertEqual(args?.first, "/bin/zsh")
-        XCTAssertTrue((args?.last ?? "").contains("run.sh"))
+        #expect(args?.first == "/bin/zsh")
+        #expect((args?.last ?? "").contains("run.sh"))
         // ...while every extra key the agent carried survives.
-        XCTAssertEqual(dict["WorkingDirectory"] as? String, "/tmp/work")
-        XCTAssertEqual(dict["Nice"] as? Int, 5)
-        XCTAssertEqual((dict["EnvironmentVariables"] as? [String: String])?["PATH"], "/opt/bin")
+        #expect(dict["WorkingDirectory"] as? String == "/tmp/work")
+        #expect(dict["Nice"] as? Int == 5)
+        #expect((dict["EnvironmentVariables"] as? [String: String])?["PATH"] == "/opt/bin")
     }
 
-    func testExtractExtrasReturnsNilWhenAgentHasNoExtraKeys() {
+    @Test func testExtractExtrasReturnsNilWhenAgentHasNoExtraKeys() {
         let external: [String: Any] = [
             "Label": "com.example.plain",
             "ProgramArguments": ["/bin/zsh", "-l", "-c", "echo hi"],
             "StartInterval": 300,
         ]
-        XCTAssertNil(manager.extractExtrasData(fromPlist: external))
+        #expect(manager.extractExtrasData(fromPlist: external) == nil)
     }
 
-    func testManagedPlistDropsStaleScheduleKeysFromStoredExtras() {
+    @Test func testManagedPlistDropsStaleScheduleKeysFromStoredExtras() {
         // Stored extras accidentally include a schedule key; a schedule change to a
         // calendar interval must not leave the stale StartInterval behind.
         let extras = try? PropertyListSerialization.data(
@@ -92,85 +93,85 @@ final class LaunchDManagerTests: XCTestCase {
                           schedule: .calendar([CalendarInterval(hour: 3)]),
                           backend: .launchd, launchdExtrasData: extras)
         let dict = manager.plistDictionary(for: job)
-        XCTAssertNil(dict["StartInterval"], "stale interval key must not linger")
-        XCTAssertNotNil(dict["StartCalendarInterval"])
+        #expect(dict["StartInterval"] == nil, "stale interval key must not linger")
+        #expect(dict["StartCalendarInterval"] != nil)
     }
 
     // MARK: - Schedule translation
 
-    func testCalendarScheduleRoundTripsThroughPlistKeys() {
+    @Test func testCalendarScheduleRoundTripsThroughPlistKeys() {
         let schedule = JobSchedule.calendar([CalendarInterval(minute: 30, hour: 8, weekday: 1)])
         let dict = manager.scheduleDict(for: schedule)
-        XCTAssertNotNil(dict["StartCalendarInterval"])
-        XCTAssertEqual(manager.schedule(fromPlist: dict), schedule)
+        #expect(dict["StartCalendarInterval"] != nil)
+        #expect(manager.schedule(fromPlist: dict) == schedule)
     }
 
-    func testIntervalScheduleRoundTripsThroughPlistKeys() {
+    @Test func testIntervalScheduleRoundTripsThroughPlistKeys() {
         let schedule = JobSchedule.interval(300)
         let dict = manager.scheduleDict(for: schedule)
-        XCTAssertEqual(dict["StartInterval"] as? Int, 300)
-        XCTAssertEqual(manager.schedule(fromPlist: dict), schedule)
+        #expect(dict["StartInterval"] as? Int == 300)
+        #expect(manager.schedule(fromPlist: dict) == schedule)
     }
 
-    func testMultipleCalendarIntervalsUseAnArray() {
+    @Test func testMultipleCalendarIntervalsUseAnArray() {
         let schedule = JobSchedule.calendar([
             CalendarInterval(hour: 8), CalendarInterval(hour: 20),
         ])
         let dict = manager.scheduleDict(for: schedule)
-        XCTAssertTrue(dict["StartCalendarInterval"] is [[String: Int]])
-        XCTAssertEqual(manager.schedule(fromPlist: dict), schedule)
+        #expect(dict["StartCalendarInterval"] is [[String: Int]])
+        #expect(manager.schedule(fromPlist: dict) == schedule)
     }
 
     // MARK: - External agent parsing
 
-    func testExternalJobUnwrapsShellCommandAndSchedule() {
+    @Test func testExternalJobUnwrapsShellCommandAndSchedule() {
         let dict: [String: Any] = [
             "Label": "com.example.backup",
             "ProgramArguments": ["/bin/zsh", "-l", "-c", "backup.sh --now"],
             "StartInterval": 3600,
         ]
         let job = manager.externalJob(fromPlist: dict, fallbackLabel: "com.example.backup")
-        XCTAssertEqual(job?.command, "backup.sh --now")
-        XCTAssertEqual(job?.schedule, .interval(3600))
-        XCTAssertEqual(job?.backend, .launchd)
-        XCTAssertEqual(job?.source, .external)
+        #expect(job?.command == "backup.sh --now")
+        #expect(job?.schedule == .interval(3600))
+        #expect(job?.backend == .launchd)
+        #expect(job?.source == .external)
     }
 
-    func testExternalJobJoinsRawProgramArguments() {
+    @Test func testExternalJobJoinsRawProgramArguments() {
         let dict: [String: Any] = [
             "Label": "com.example.raw",
             "ProgramArguments": ["/usr/local/bin/tool", "--flag"],
             "StartInterval": 60,
         ]
         let job = manager.externalJob(fromPlist: dict, fallbackLabel: "com.example.raw")
-        XCTAssertEqual(job?.command, "/usr/local/bin/tool --flag")
+        #expect(job?.command == "/usr/local/bin/tool --flag")
     }
 
-    func testExternalJobRejectsAgentsWithoutSchedule() {
+    @Test func testExternalJobRejectsAgentsWithoutSchedule() {
         let dict: [String: Any] = [
             "Label": "com.example.daemon",
             "ProgramArguments": ["/usr/local/bin/tool"],
             "KeepAlive": true,
         ]
-        XCTAssertNil(manager.externalJob(fromPlist: dict, fallbackLabel: "com.example.daemon"))
+        #expect(manager.externalJob(fromPlist: dict, fallbackLabel: "com.example.daemon") == nil)
     }
 
     // MARK: - Noise filter
 
-    func testNoiseLabelsAreFiltered() {
-        XCTAssertTrue(manager.isNoiseLabel("com.apple.something"))
-        XCTAssertTrue(manager.isNoiseLabel("homebrew.mxcl.postgresql"))
-        XCTAssertTrue(manager.isNoiseLabel("com.cmdloop.some-uuid")) // our own managed agents
-        XCTAssertFalse(manager.isNoiseLabel("com.mycompany.backup"))
+    @Test func testNoiseLabelsAreFiltered() {
+        #expect(manager.isNoiseLabel("com.apple.something"))
+        #expect(manager.isNoiseLabel("homebrew.mxcl.postgresql"))
+        #expect(manager.isNoiseLabel("com.cmdloop.some-uuid")) // our own managed agents
+        #expect(!(manager.isNoiseLabel("com.mycompany.backup")))
     }
 
     // MARK: - Editor round-trip guardrail
 
-    func testMultiDictCalendarIsNotEditable() {
-        XCTAssertTrue(manager.isEditableSchedule(.calendar([CalendarInterval(hour: 8)])))
-        XCTAssertTrue(manager.isEditableSchedule(.interval(300)))
-        XCTAssertFalse(manager.isEditableSchedule(.calendar([
+    @Test func testMultiDictCalendarIsNotEditable() {
+        #expect(manager.isEditableSchedule(.calendar([CalendarInterval(hour: 8)])))
+        #expect(manager.isEditableSchedule(.interval(300)))
+        #expect(!(manager.isEditableSchedule(.calendar([
             CalendarInterval(hour: 8), CalendarInterval(hour: 20),
-        ])))
+        ]))))
     }
 }

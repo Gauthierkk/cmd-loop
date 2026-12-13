@@ -1,23 +1,24 @@
-import XCTest
+import Foundation
+import Testing
 @testable import cmdloop
 
-final class CrontabManagerTests: XCTestCase {
-    func testReadableCrontabSplitsIntoLines() {
+struct CrontabManagerTests {
+    @Test func testReadableCrontabSplitsIntoLines() {
         let lines = CrontabManager.crontabLines(status: 0, output: "0 8 * * * echo hi\n", errorOutput: "")
-        XCTAssertEqual(lines, ["0 8 * * * echo hi", ""])
+        #expect(lines == ["0 8 * * * echo hi", ""])
     }
 
-    func testMissingCrontabIsEmptyNotFailure() {
+    @Test func testMissingCrontabIsEmptyNotFailure() {
         let lines = CrontabManager.crontabLines(
             status: 1, output: "", errorOutput: "crontab: no crontab for someone\n"
         )
-        XCTAssertEqual(lines, [])
+        #expect(lines == [])
     }
 
     // A failed read must be nil, never an empty list: sync() would write the
     // empty list back and erase the user's other crontab entries.
-    func testFailedReadIsNil() {
-        XCTAssertNil(CrontabManager.crontabLines(status: 1, output: "", errorOutput: "crontab: permission denied\n"))
-        XCTAssertNil(CrontabManager.crontabLines(status: 0, output: nil, errorOutput: ""))
+    @Test func testFailedReadIsNil() {
+        #expect(CrontabManager.crontabLines(status: 1, output: "", errorOutput: "crontab: permission denied\n") == nil)
+        #expect(CrontabManager.crontabLines(status: 0, output: nil, errorOutput: "") == nil)
     }
 }
